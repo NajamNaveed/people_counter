@@ -1,0 +1,1 @@
+Put your own trained YOLO models here (.pt or an *_openvino_model folder). They appear in the Model list on the Camera Settings page.

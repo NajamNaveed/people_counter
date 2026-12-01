@@ -1,0 +1,17 @@
+# FlowCount - people counter dependencies
+# Install with:  pip install -r requirements.txt
+# torch is already installed as the CPU build on this PC. A GPU build or an OpenVINO
+# export would make detection 2-4x faster, but nothing here needs it.
+
+streamlit>=1.40
+ultralytics>=8.4,<9
+opencv-python>=4.10
+numpy>=1.26
+pandas>=2.0
+lap>=0.5.14        # the tracker needs a linear assignment solver
+torch>=2.2
+
+# jetson neno GPU      <- your note, kept here so "pip install -r requirements.txt" still works.
+# A Jetson Nano has a real GPU, so this whole app would run on CUDA there instead of on 2 CPU
+# cores. Nothing in the code needs changing for that; only torch/ultralytics must be the Jetson
+# builds. Tell me if that is the plan and I will measure it.

@@ -2,6 +2,7 @@
 import streamlit as st
 
 from core import db
+from core.ui import APP_NAME, TAGLINE
 
 
 @st.cache_resource
@@ -27,14 +28,16 @@ def require_login(admin_only=False):
     init_db()
     user = st.session_state.get("user")
     if not user:
-        st.warning("Please sign in first.")
-        st.page_link("app.py", label="Go to sign in", icon="🔐")
+        st.warning("Please sign in to continue.")
+        st.page_link("app.py", label="Go to sign in")
         st.stop()
     if admin_only and user["role"] != "admin":
-        st.error("This page is for admins only.")
+        st.error("This page is available to administrators only.")
         st.stop()
     with st.sidebar:
-        st.write(f"👤 **{user['username']}** ({user['role']})")
+        st.markdown(f'<div class="pc-brand" style="font-size:1.3rem">{APP_NAME}</div>'
+                    f'<div class="pc-side">{TAGLINE}</div>', unsafe_allow_html=True)
+        st.caption(f"Signed in as **{user['username']}** ({user['role']})")
         if st.button("Sign out"):
             st.session_state.pop("user", None)
             st.rerun()

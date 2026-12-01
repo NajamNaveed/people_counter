@@ -1,0 +1,12 @@
+# never upload these: they hold your camera password and users
+data/*.db
+data/*.db-*
+data/tracker.yaml
+__pycache__/
+*.pyc
+.venv/
+venv/
+clips/*
+!clips/.keep
+yolov8*.pt
+PLAN.md

@@ -13,14 +13,17 @@ DB_PATH = os.path.join(
 DEFAULT_SETTINGS = {
     "axis": "horizontal",     # "horizontal" line: people walk up/down in the picture
     "line_pos": 0.5,          # 0-1, position of the line in the frame
-    "band": 0.04,             # half-width of the dead zone around the line
+    "band": 0.06,             # half-width of the dead zone around the line
     "invert": False,          # swap IN / OUT
-    "track_point": "head",    # "head" or "center"
-    "conf": 0.40,             # detection confidence
+    "track_point": "feet",    # "feet" for a corridor view, "center" for straight down, "head" rarely
+    "conf": 0.30,             # confidence needed to start tracking a new person
     "model": "yolov8n.pt",    # n = fastest, s = more accurate
     "imgsz": 480,             # detection size (smaller = faster)
     "max_width": 640,         # frames are shrunk to this width before detection
     "cooldown": 1.0,          # seconds before the same person can be counted again
+    "confirm": 2,             # consecutive frames needed on the far side before a crossing counts
+    "roi": 1.0,               # share of the frame (centred on the line) that is analysed
+    "track_buffer": 30,       # frames a temporarily lost person is remembered
 }
 
 SCHEMA = """
@@ -36,11 +39,15 @@ CREATE TABLE IF NOT EXISTS batches(
   id INTEGER PRIMARY KEY AUTOINCREMENT, camera_id INTEGER,
   started_at TEXT, ended_at TEXT, initial_inside INTEGER DEFAULT 0,
   total_in INTEGER DEFAULT 0, total_out INTEGER DEFAULT 0,
-  peak INTEGER DEFAULT 0, started_by INTEGER);
+  peak INTEGER DEFAULT 0, started_by INTEGER, name TEXT, track_inside INTEGER DEFAULT 1);
 CREATE TABLE IF NOT EXISTS events(
   id INTEGER PRIMARY KEY AUTOINCREMENT, batch_id INTEGER,
   ts TEXT, direction TEXT, track_id INTEGER);
 CREATE INDEX IF NOT EXISTS idx_events_batch ON events(batch_id);
+CREATE TABLE IF NOT EXISTS tests(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, clip TEXT, settings TEXT,
+  true_in INTEGER, true_out INTEGER, det_in INTEGER, det_out INTEGER,
+  accuracy REAL, f1 REAL, proc_fps REAL);
 """
 
 
@@ -71,6 +78,7 @@ def init():
     if not _run("SELECT 1 FROM cameras")[0]:
         _run("INSERT INTO cameras(name,url,settings) VALUES(?,?,?)",
              ("Main door", "", json.dumps(DEFAULT_SETTINGS)))
+    _migrate()
     _close_dangling()
 
 
@@ -148,9 +156,13 @@ def save_camera(cfg):
 
 
 # ---------------- batches / events ----------------
-def start_batch(camera_id, user_id, initial_inside=0):
-    return _run("INSERT INTO batches(camera_id,started_at,started_by,initial_inside) VALUES(?,?,?,?)",
-                (camera_id, _now(), user_id, initial_inside))[1]
+def start_batch(camera_id, user_id, name="", initial_inside=0, track_inside=False):
+    """Returns (batch_id, display_name). An empty name becomes 'Batch <id>'."""
+    name = (name or "").strip()
+    bid = _run("INSERT INTO batches(camera_id,started_at,started_by,initial_inside,track_inside,name) "
+               "VALUES(?,?,?,?,?,?)",
+               (camera_id, _now(), user_id, initial_inside, int(track_inside), name or None))[1]
+    return bid, (name or f"Batch {bid}")
 
 
 def end_batch(batch_id, total_in, total_out, peak):
@@ -165,7 +177,8 @@ def add_event(batch_id, direction, track_id):
 
 def list_batches():
     return [dict(r) for r in _run(
-        "SELECT b.*, COALESCE(u.username,'?') AS started_by_name FROM batches b "
+        "SELECT b.*, COALESCE(NULLIF(b.name,''), 'Batch ' || b.id) AS display_name, "
+        "COALESCE(u.username,'?') AS started_by_name FROM batches b "
         "LEFT JOIN users u ON u.id=b.started_by ORDER BY b.id DESC")[0]]
 
 
@@ -177,3 +190,23 @@ def get_events(batch_id):
 def delete_batch(batch_id):
     _run("DELETE FROM events WHERE batch_id=?", (batch_id,))
     _run("DELETE FROM batches WHERE id=?", (batch_id,))
+
+
+# ---------------- accuracy tests ----------------
+def add_test(clip, settings, true_in, true_out, det_in, det_out, accuracy, f1, proc_fps):
+    _run("INSERT INTO tests(ts,clip,settings,true_in,true_out,det_in,det_out,accuracy,f1,proc_fps) "
+         "VALUES(?,?,?,?,?,?,?,?,?,?)",
+         (_now(), clip, json.dumps(settings), true_in, true_out, det_in, det_out, accuracy, f1, proc_fps))
+
+
+def list_tests():
+    return [dict(r) for r in _run("SELECT * FROM tests ORDER BY id DESC")[0]]
+
+
+def _migrate():
+    """Add columns that older databases do not have yet."""
+    cols = {r["name"] for r in _run("PRAGMA table_info(batches)")[0]}
+    if "name" not in cols:
+        _run("ALTER TABLE batches ADD COLUMN name TEXT")
+    if "track_inside" not in cols:
+        _run("ALTER TABLE batches ADD COLUMN track_inside INTEGER DEFAULT 1")
